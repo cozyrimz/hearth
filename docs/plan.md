@@ -85,6 +85,16 @@ Ingest, SQLite, live tail, issues, heuristic explain, optional model, MCP, token
 
 A small program on each machine reads journald and Docker container logs and POSTs batches to `/api/v1/ingest`. It keeps a disk buffer when the hub is unreachable. Defaults: a stable `host` field, the systemd unit or container name as `service`, and a short retention on the hub.
 
+#### Provisional 0.2 SLOs — Raspberry Pi 4
+
+Measure on a 4 GB Pi 4 running 64-bit Linux, with the hub and shipper on the same host and SQLite on a USB SSD. These are targets, pending measurements on real Pi 4 hardware.
+
+- **Healthy search latency:** At a sustained 100 events/s with the source, shipper, and hub healthy, at least 99% of eligible logs are searchable within 5 seconds. Eligible logs are valid, in-policy events confirmed written to a configured journald or Docker source during the measured window. Time each unique event from the confirmed source write to its first matching result from the logs query API. An ingest acknowledgment or SSE observation does not count; events not found by the deadline stay in the denominator as misses.
+- **Outage recovery:** Keep producing eligible logs at 100 events/s through a 10-minute hub outage and recovery. Starting when the hub can accept ingest again, deliver all 60,000 backlog events within 5 minutes while new logs continue at 100 events/s. Across those 5 minutes, commit at least 90,000 unique events from the backlog and new input combined (300/s on average). Retry copies do not count toward drain or throughput.
+- **Delivery integrity:** After a recoverable failure, reconcile every event whose enqueue was synced to disk against the hub before retention expiry, with zero missing events or corrupted payloads while the spool remains readable. Count retry duplicates separately. This is at-least-once delivery, not exactly-once.
+
+Validate integrity with seeded CI simulations (outage, restart, lost acknowledgment, and retention boundaries). On the Pi 4, use real journald and Docker inputs for a 15-minute steady-load window after a 2-minute warm-up and a separate outage-recovery run. Use an event ledger to tie source IDs, payload hashes, and write times to durable enqueue, attempts, acknowledgments, committed rows, and first query visibility. Record spool capacity and retention settings; report missing, corrupted, expired, and duplicate events separately. Use CI for correctness, not Pi performance.
+
 ### 0.3 — arrival
 
 The UI gains a hosts page: last line time per host, and a quiet host called out when it stops sending. Syslog UDP joins HTTP ingest for devices that cannot run the shipper.
