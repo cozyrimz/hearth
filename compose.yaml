@@ -1,0 +1,43 @@
+# Local and infra runs. The image is the build. Host Rust is optional.
+services:
+  hearthbeat:
+    build: .
+    image: hearthbeat:dev
+    ports:
+      - "127.0.0.1:9471:9471"
+    volumes:
+      - hearth-data:/data
+    environment:
+      HEARTH_BIND: 0.0.0.0
+      HEARTH_DATA: /data
+
+  test:
+    image: rust:1.88-bookworm
+    working_dir: /src
+    volumes:
+      - .:/src
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-git:/usr/local/cargo/git
+      - cargo-target:/src/target
+    command: cargo test
+    profiles: ["test"]
+
+  smoke:
+    image: curlimages/curl:8.11.1
+    depends_on:
+      hearthbeat:
+        condition: service_healthy
+    volumes:
+      - hearth-data:/data:ro
+      - ./docker/smoke.sh:/smoke.sh:ro
+    environment:
+      HEARTH_DATA: /data
+      HEARTH_URL: http://hearthbeat:9471
+    entrypoint: ["/bin/sh", "/smoke.sh"]
+    profiles: ["smoke"]
+
+volumes:
+  hearth-data:
+  cargo-registry:
+  cargo-git:
+  cargo-target:

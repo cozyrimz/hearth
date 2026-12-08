@@ -1,6 +1,6 @@
 # Hearthbeat
 
-A small log hearth you can run on a Raspberry Pi. One Rust binary, `hearthbeat`, ingests logs, tails them in a browser, folds repeating warnings and errors into issues, and explains a group when you ask. The same store answers an MCP client, so an editor can summarize before it pulls raw lines.
+A small log hearth for the two machines people actually leave on at home: a Linux box such as a Raspberry Pi, and a Mac such as a Mac Mini. One Rust binary, `hearthbeat`, ingests logs, tails them in a browser, folds repeating warnings and errors into issues, and explains a group when you ask. The same store answers an MCP client, so an editor can summarize before it pulls raw lines.
 
 Hearthbeat is the lightweight slice of a longer idea: self-hosted logs on a small board, a web UI, optional local or cloud explanations, and MCP tools that stay cheap on tokens. The repository is [cozyrimz/hearth](https://github.com/cozyrimz/hearth). The product and the binary are Hearthbeat.
 
@@ -14,9 +14,25 @@ Hearthbeat is the lightweight slice of a longer idea: self-hosted logs on a smal
 - MCP at `POST /mcp` exposes `get_summary`, `query_logs`, `list_sources`, `get_error_group`, and `explain_error_group`.
 - The UI and the write APIs require a token. The first run writes it to `data/token`.
 
-A Pi 4 with 4 GB of RAM and a USB SSD is enough for a homelab’s worth of logs. A Mac Mini is only worth it when you also want long retention, a local model, and a pile of other services on the same box.
+A Pi 4 with 4 GB of RAM and a USB SSD holds a homelab’s logs. A Mac Mini runs the same binary natively, or runs the Linux image in Docker Desktop, and has room for longer retention and a local model.
 
 ## Run it
+
+Infra and cross-machine runs use Docker:
+
+```bash
+docker compose up -d --build
+docker compose --profile test run --rm test
+docker compose --profile smoke run --rm smoke
+```
+
+The UI is on `http://127.0.0.1:9471`. The token is in the `hearth-data` volume:
+
+```bash
+docker compose exec hearthbeat cat /data/token
+```
+
+`cargo run` still works when Rust is already installed. Docker is the build you use on another machine.
 
 ```bash
 cargo run

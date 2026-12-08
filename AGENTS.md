@@ -1,22 +1,34 @@
 # AGENTS.md
 
-Hearthbeat is a self-hosted log hub for a Raspberry Pi. The product, the crate, and the binary are `hearthbeat`. The GitHub repository is `cozyrimz/hearth`. Environment variables stay `HEARTH_*`.
+Hearthbeat is a self-hosted log hub for a home machine. The product, the crate, and the binary are `hearthbeat`. The GitHub repository is `cozyrimz/hearth`. Environment variables stay `HEARTH_*`.
+
+Supported hosts are Linux and macOS, each on arm64 and x86_64. A Raspberry Pi running 64-bit Linux and a Mac Mini are the two setups this is built for. The binary in `src/` stays portable across those two. Linux-only process setup stays in `docker/`. Do not add a crate or API that compiles on only one of them.
 
 Read [docs/plan.md](docs/plan.md) before adding a feature. That file is the plan. This file is how to change the code without breaking it.
 
 ## Run
 
-```bash
-cargo run
-```
-
-The process listens on `127.0.0.1:9471` unless `HEARTH_BIND` and `HEARTH_PORT` say otherwise. The UI asks for the token in `data/token`, or `HEARTH_TOKEN` when that variable is set. `data/` is gitignored.
+Infra, cross-machine dev, and build checks use Docker. The `Dockerfile` is the build. Do not add a second toolchain, a Nix shell, or a host-specific install path for those checks.
 
 ```bash
-cargo test
+docker compose --profile test run --rm test
+docker compose up -d --build
+docker compose --profile smoke run --rm smoke
 ```
 
-Rust 1.85 or newer. SQLite is bundled through `rusqlite`.
+`test` runs `cargo test` in the Rust image. `up` builds `hearthbeat:dev` and serves it on `127.0.0.1:9471`. `smoke` checks health, a missing token, and a cross-site write. The UI token is in the `hearth-data` volume at `/data/token`.
+
+The same Dockerfile builds `linux/amd64` and `linux/arm64`:
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 -t hearthbeat:dev .
+```
+
+On a Mac Mini, Docker Desktop runs that same Linux image. The native Mac build is `cargo test` and `cargo run` on darwin. A container does not prove the Mac binary.
+
+`cargo run` on a machine that already has Rust 1.85 or newer is the tight edit loop. SQLite is bundled through `rusqlite`. The process listens on `127.0.0.1:9471` unless `HEARTH_BIND` and `HEARTH_PORT` say otherwise. Inside the image, bind is `0.0.0.0` and data is `/data`.
+
+GitHub Actions runs `cargo test` on `ubuntu-latest` and `macos-latest`, and runs the Docker smoke check on Linux. That is the required matrix.
 
 ## Layout
 
@@ -29,6 +41,9 @@ Rust 1.85 or newer. SQLite is bundled through `rusqlite`.
 | `src/mcp.rs` | MCP tool list and query tools |
 | `src/security.rs` | Token compare and cross-site write check |
 | `static/index.html` | The whole UI, compiled into the binary with `include_str!` |
+| `Dockerfile` | The infra build. One file for laptop, CI, and Pi. |
+| `compose.yaml` | App, `test` profile, and `smoke` profile. |
+| `docker/smoke.sh` | Health, auth, and cross-site checks against the running container. |
 
 A UI change needs a rebuild. The page is not served from disk at runtime.
 
@@ -77,7 +92,7 @@ Follow the phase order in [docs/plan.md](docs/plan.md). The next slice is a ship
 
 ## Checks before you finish
 
-- `cargo test` passes.
-- A fresh `data/` directory seeds the sample homelab and the UI labels it as sample data.
-- Ingest without a token returns 401. A write with `Sec-Fetch-Site: cross-site` returns 403.
+- `cargo test` is the check for the host you are on. Linux infra is still `docker compose --profile test run --rm test`, then `docker compose up -d --build` and `docker compose --profile smoke run --rm smoke` until it prints `smoke-ok`.
+- A change that compiles only on Linux or only on macOS is a bug. CI covers both.
+- A fresh data directory seeds the sample homelab and the UI labels it as sample data.
 - `get_summary` over MCP returns counts and groups, not a full log dump.

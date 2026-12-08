@@ -1,14 +1,22 @@
 # Hearthbeat plan
 
-Hearthbeat is the log hearth for a small machine. You run the `hearthbeat` binary on a Raspberry Pi, open the UI in a browser, and read what the house is doing. An editor can ask the same store through MCP.
+Hearthbeat is the log hearth for a home machine. You run the `hearthbeat` binary on Linux or macOS, open the UI in a browser, and read what the house is doing. An editor can ask the same store through MCP.
 
 The repository on GitHub is [cozyrimz/hearth](https://github.com/cozyrimz/hearth). The product, the binary, and the crate are Hearthbeat. Environment variables stay `HEARTH_*`.
 
 ## Goal
 
-One box on the LAN stores logs from the homelab, shows a live tail, folds repeating failures into issues, and explains an issue when someone asks. The Pi stays the host. A Mac Mini is for long retention and a local model on the same machine, not a requirement to start.
+One box on the LAN stores logs from the homelab, shows a live tail, folds repeating failures into issues, and explains an issue when someone asks. That box is either a Linux machine or a Mac.
 
-Hardware for this shape: a Pi 4 or Pi 5 with 4 GB of RAM, a 64-bit OS, and a USB SSD for the SQLite file. Retention stays short. The SD card is not the log disk.
+Hosts:
+
+| Machine | OS | How it runs |
+| --- | --- | --- |
+| Raspberry Pi 4 or 5, 4 GB, 64-bit OS | Linux arm64 | Native binary, or the `linux/arm64` image. Put SQLite on a USB SSD. |
+| Other Linux box | Linux arm64 or x86_64 | Same binary and the same image. |
+| Mac Mini | macOS arm64 or x86_64 | Native `cargo run`, or Docker Desktop running the Linux image. |
+
+The Pi is the small host. The Mac Mini is the roomier host for the same app, including longer retention and a local model beside it. Both are required targets. Windows is not a target.
 
 ## What already ships
 
@@ -21,13 +29,17 @@ Version 0.1 is the slice in this repo.
 - `POST /mcp` exposes `get_summary`, `query_logs`, `list_sources`, `get_error_group`, and `explain_error_group`.
 - The first empty database loads a sample homelab so the screens are not blank. The banner says so.
 
+## Infra
+
+Docker is the source for Linux builds and infra tests. `Dockerfile` produces the image for `linux/amd64` and `linux/arm64`. `compose.yaml` runs it, runs the test suite in the Rust image, and runs `docker/smoke.sh` against the live process. A Mac uses that image through Docker Desktop when you want the Linux build. The Mac-native binary is a separate `cargo test` on darwin, which CI runs on `macos-latest`.
+
 ## Architecture
 
 ```
 shippers (later) ── JSON ingest / syslog (later)
         │
         ▼
-hearth (one process)
+hearthbeat (one process, one image)
   ingest ──► SQLite logs + groups
   live bus ──► SSE tail
   query ──► search and summary
@@ -67,7 +79,7 @@ Auth is `Authorization: Bearer <token>` on `/mcp` and on ingest.
 
 ### 0.1 — done
 
-Ingest, SQLite, live tail, issues, heuristic explain, optional model, MCP, token, sample homelab.
+Ingest, SQLite, live tail, issues, heuristic explain, optional model, MCP, token, sample homelab. Docker image, compose test profile, and compose smoke profile.
 
 ### 0.2 — shipper
 
