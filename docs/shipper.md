@@ -1,6 +1,6 @@
-# Ship the Linux system journal
+# Ship Linux journald and Docker logs
 
-Run `hearthbeat shipper` on a Raspberry Pi or another Linux host with `journalctl`. It sends the system journal to the existing `POST /api/v1/ingest` route. The hub can run on Linux or macOS; its command and configuration are unchanged.
+Run `hearthbeat shipper` on a Raspberry Pi or another Linux host. It reads the system journal and, when Docker is available, container logs, then POSTs batches to the existing `POST /api/v1/ingest` route. The hub can run on Linux or macOS; its command and configuration are unchanged aside from age-based retention.
 
 On the Linux host, build or use the `hearthbeat` binary for its architecture. Run it as a user that can read the system journal (typically a member of `systemd-journal`). Give it a private, persistent, writable directory for its spool, separate from the hub database. Run one shipper per spool and keep that directory across service restarts and upgrades.
 
@@ -19,10 +19,25 @@ HEARTH_SPOOL_DIR="$HOME/.local/state/hearthbeat-shipper" \
 | `HEARTH_HUB_URL` | `http://127.0.0.1:9471` | Hub HTTP(S) base URL. The shipper appends `/api/v1/ingest`. |
 | `HEARTH_TOKEN` | required | Bearer token for the hub. |
 | `HEARTH_SHIPPER_HOST` | `/etc/hostname` | Stable host label. Override it if the hostname can change or is shared with another machine. |
-| `HEARTH_SPOOL_DIR` | `shipper-data` in the working directory | Persistent directory for `journald.db`. |
+| `HEARTH_SHIPPER_JOURNALD` | `1` | Set `0` to disable journald collection. |
+| `HEARTH_SHIPPER_DOCKER` | `1` | Set `0` to disable Docker container logs. Requires `docker` on `PATH` and permission to run it. |
+| `HEARTH_SPOOL_DIR` | `shipper-data` in the working directory | Persistent directory for `spool.db` (migrates an existing `journald.db` once). |
 | `HEARTH_SPOOL_MAX_MIB` | `64` | Positive integer cap on the SQLite database in MiB, including its tables and free pages. Leave room for the rollback journal (up to approximately another database's worth of pages plus journal headers). Keep the spool on a local filesystem. |
 
-On first run the shipper reads from the oldest available entry in the system journal. It resumes after the last durably queued cursor on later runs. Source timestamps are recorded in UTC to the second; the current hub accepts shipper timestamps in years 2000–2999. The service label is the systemd unit, then the syslog identifier, process name, journal transport, or `journald`. Priorities 0–3 map to `error`, 4 to `warn`, 7 to `debug`, and the rest to `info`. The shipper clips labels to 128 characters and messages to 8,000 characters, decodes binary message bytes with UTF‑8 replacement, and uses a placeholder for a missing or blank message. Invalid cursor/timestamp data or a journal JSON frame above 1 MiB pauses capture at the last safe position and is reported on stderr. The standalone Docker collector and hub retention are not part of this slice.
+Journald: on first run the shipper reads from the oldest available entry in the system journal and resumes after the last durably queued cursor. The service label is the systemd unit, then the syslog identifier, process name, journal transport, or `journald`. Priorities 0–3 map to `error`, 4 to `warn`, 7 to `debug`, and the rest to `info`.
+
+Docker: the shipper lists container names with `docker ps -a` and reads each stream with `docker logs --timestamps`. The service field is the container name. Each container keeps its own checkpoint under `docker:<name>` in the shared spool. Lines without a parseable timestamp are skipped.
+
+Source timestamps are recorded in UTC to the second; the hub accepts shipper timestamps in years 2000–2999. The shipper clips labels to 128 characters and messages to 8,000 characters. Invalid journal data or a frame above 1 MiB pauses capture at the last safe position and is reported on stderr.
+
+## Hub retention
+
+The hub drops non-sample log rows whose `ts` is strictly older than the retention window. Sample homelab rows are never removed by retention. After each sweep, issue groups are rebuilt from the remaining fingerprinted rows. Set `HEARTH_RETENTION_DAYS=0` to disable sweeps.
+
+| Variable | Default | Role |
+| --- | --- | --- |
+| `HEARTH_RETENTION_DAYS` | `7` | Keep logs with `ts >= now - N days`. `0` disables retention sweeps. |
+| `HEARTH_RETENTION_SWEEP_SECS` | `3600` | How often to run a sweep in the hub process. |
 
 ## What survives a failure
 
