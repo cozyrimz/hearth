@@ -404,11 +404,58 @@ pub fn summary(conn: &Connection, from: &str, to: &str) -> rusqlite::Result<Summ
     })
 }
 
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct SweepResult {
+    pub removed_logs: u64,
+    pub groups: i64,
+}
+
+pub fn retention_days_from_env() -> u32 {
+    std::env::var("HEARTH_RETENTION_DAYS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(7)
+}
+
+pub fn retention_sweep_secs_from_env() -> u64 {
+    std::env::var("HEARTH_RETENTION_SWEEP_SECS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(3600)
+}
+
+pub fn retention_cutoff(days: u32) -> String {
+    let edge = Utc::now() - Duration::days(i64::from(days));
+    edge.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+pub fn sweep_logs_before(conn: &Connection, cutoff: &str) -> rusqlite::Result<SweepResult> {
+    let tx = conn.unchecked_transaction()?;
+    let removed = tx.execute(
+        "DELETE FROM logs WHERE sample = 0 AND ts < ?1",
+        params![cutoff],
+    )? as u64;
+    rebuild_groups(&tx)?;
+    let groups: i64 = tx.query_row("SELECT COUNT(*) FROM groups", [], |row| row.get(0))?;
+    tx.commit()?;
+    Ok(SweepResult {
+        removed_logs: removed,
+        groups,
+    })
+}
+
 pub fn clear_sample(conn: &Connection) -> rusqlite::Result<u64> {
     let tx = conn.unchecked_transaction()?;
     let removed = tx.execute("DELETE FROM logs WHERE sample = 1", [])? as u64;
-    tx.execute("DELETE FROM groups", [])?;
-    let mut stmt = tx.prepare(
+    rebuild_groups(&tx)?;
+    tx.commit()?;
+    Ok(removed)
+}
+
+fn rebuild_groups(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM groups", [])?;
+    let mut stmt = conn.prepare(
         "SELECT level, service, message, ts FROM logs WHERE fingerprint IS NOT NULL ORDER BY id ASC",
     )?;
     let rows: Vec<(String, String, String, String)> = stmt
@@ -419,7 +466,7 @@ pub fn clear_sample(conn: &Connection) -> rusqlite::Result<u64> {
     drop(stmt);
     for (level, service, message, ts) in rows {
         let fp = fingerprint(&level, &service, &message);
-        tx.execute(
+        conn.execute(
             "INSERT INTO groups (fingerprint, level, service, sample, count, first_seen, last_seen)
              VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
              ON CONFLICT(fingerprint) DO UPDATE SET
@@ -428,13 +475,12 @@ pub fn clear_sample(conn: &Connection) -> rusqlite::Result<u64> {
                sample = excluded.sample",
             params![fp, level, service, message, ts],
         )?;
-        tx.execute(
+        conn.execute(
             "UPDATE logs SET fingerprint = ?1 WHERE ts = ?2 AND service = ?3 AND message = ?4 AND fingerprint IS NOT NULL",
             params![fp, ts, service, message],
         )?;
     }
-    tx.commit()?;
-    Ok(removed)
+    Ok(())
 }
 
 fn distinct(
@@ -519,6 +565,65 @@ fn looks_like_time(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retention_sweep_drops_old_rows_and_rebuilds_groups() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let cutoff = "2026-12-08T12:00:00Z";
+        let rows = vec![
+            Incoming {
+                ts: Some("2026-12-08T11:59:59Z".into()),
+                host: "oven".into(),
+                service: "api".into(),
+                level: "error".into(),
+                message: "before cutoff".into(),
+            },
+            Incoming {
+                ts: Some("2026-12-08T12:00:00Z".into()),
+                host: "oven".into(),
+                service: "api".into(),
+                level: "error".into(),
+                message: "on cutoff".into(),
+            },
+            Incoming {
+                ts: Some("2026-12-08T12:00:01Z".into()),
+                host: "oven".into(),
+                service: "api".into(),
+                level: "info".into(),
+                message: "after cutoff".into(),
+            },
+        ];
+        insert_many(&conn, &rows, false).unwrap();
+        let sample = Incoming {
+            ts: Some("2026-12-08T00:00:00Z".into()),
+            host: "oven".into(),
+            service: "demo".into(),
+            level: "info".into(),
+            message: "sample row".into(),
+        };
+        insert_many(&conn, &[sample], true).unwrap();
+        let sweep = sweep_logs_before(&conn, cutoff).unwrap();
+        assert_eq!(sweep.removed_logs, 1);
+        let kept: Vec<String> = conn
+            .prepare("SELECT message FROM logs WHERE sample = 0 ORDER BY ts")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(kept, vec!["on cutoff", "after cutoff"]);
+        let sample_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM logs WHERE sample = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(sample_rows, 1);
+        let groups = list_groups(&conn, 10).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].count, 1);
+        assert_eq!(groups[0].sample, "on cutoff");
+    }
 
     #[test]
     fn groups_repeated_errors() {

@@ -83,12 +83,16 @@ Keep summary and query as separate tools. A new tool that returns an unbounded l
 | `HEARTH_LLM_BASE_URL` | OpenAI-compatible base URL. Unset means local rules only. |
 | `HEARTH_LLM_API_KEY` | Bearer token for that API. Ollama accepts any non-empty string. |
 | `HEARTH_LLM_MODEL` | Model name. Default `llama3.1`. |
+| `HEARTH_RETENTION_DAYS` | Hub log retention in days. Default `7`. `0` disables sweeps. |
+| `HEARTH_RETENTION_SWEEP_SECS` | Hub retention sweep interval. Default `3600`. |
+| `HEARTH_SHIPPER_JOURNALD` / `HEARTH_SHIPPER_DOCKER` | Linux shipper sources. Both default on. |
+| `HEARTH_HUB_URL` / `HEARTH_SPOOL_*` / `HEARTH_SHIPPER_HOST` | Linux shipper delivery and spool. See `docs/shipper.md`. |
 
 Missing `HEARTH_TOKEN` and `HEARTH_LLM_API_KEY` is a supported mode. Generate the local token file. Explain with the rules in `explain.rs`.
 
 ## What to build next
 
-Follow the phase order in [docs/plan.md](docs/plan.md). The next slice is a shipper that reads journald and Docker logs on the Pi and posts them to `/api/v1/ingest`, with a disk buffer when Hearthbeat is down. Do not start with Parquet, traces, or a chat box over the whole store.
+Follow the phase order in [docs/plan.md](docs/plan.md). Phase 0.2 ships journald, Docker logs, and hub retention; next is 0.3 (hosts page and syslog UDP). Do not start with Parquet, traces, or a chat box over the whole store.
 
 ## Checks before you finish
 

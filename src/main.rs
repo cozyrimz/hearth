@@ -131,6 +131,33 @@ async fn main() {
         })),
     };
 
+    let retention_days = store::retention_days_from_env();
+    if retention_days > 0 {
+        let db = state.db.clone();
+        let sweep_secs = store::retention_sweep_secs_from_env();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(sweep_secs));
+            loop {
+                ticker.tick().await;
+                let cutoff = store::retention_cutoff(retention_days);
+                let guard = db.lock().unwrap_or_else(|err| err.into_inner());
+                match store::sweep_logs_before(&guard, &cutoff) {
+                    Ok(stats) if stats.removed_logs > 0 => {
+                        eprintln!(
+                            "retention sweep removed {} log rows ({} issue groups remain)",
+                            stats.removed_logs, stats.groups
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(err) => eprintln!("retention sweep failed: {err}"),
+                }
+            }
+        });
+        eprintln!(
+            "Log retention keeps non-sample rows with ts >= cutoff for the last {retention_days} days (sweep every {sweep_secs}s). Set HEARTH_RETENTION_DAYS=0 to disable."
+        );
+    }
+
     let app = Router::new()
         .route("/", get(index))
         .route("/favicon.ico", get(favicon))

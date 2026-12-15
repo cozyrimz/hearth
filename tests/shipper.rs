@@ -338,6 +338,8 @@ impl Fixture {
                 .env("TEST_TRACE", self.0.join("trace"))
                 .env("HEARTH_TOKEN", TOKEN)
                 .env("HEARTH_SHIPPER_HOST", "test-pi")
+                .env("HEARTH_SHIPPER_JOURNALD", "1")
+                .env("HEARTH_SHIPPER_DOCKER", "0")
                 .env("HEARTH_HUB_URL", format!("http://{addr}"))
                 .env("HEARTH_SPOOL_DIR", self.0.join("spool"))
                 .env("HEARTH_SPOOL_MAX_MIB", "1")
@@ -432,9 +434,13 @@ impl Fixture {
     }
 
     fn spool(&self) -> (String, Vec<String>) {
-        let db = Connection::open(self.0.join("spool/journald.db")).unwrap();
+        let db = Connection::open(self.0.join("spool/spool.db")).unwrap();
         let checkpoint = db
-            .query_row("SELECT cursor FROM checkpoint", [], |row| row.get(0))
+            .query_row(
+                "SELECT cursor FROM checkpoint WHERE source = 'journald'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         let mut stmt = db
             .prepare("SELECT payload FROM queue ORDER BY seq")

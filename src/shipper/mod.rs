@@ -1,3 +1,4 @@
+mod docker;
 mod journal;
 mod spool;
 
@@ -20,7 +21,7 @@ const MIB: u64 = 1024 * 1024;
 
 pub(super) async fn run() -> Result<()> {
     if !cfg!(target_os = "linux") {
-        return Err("journald collection requires a Linux host with journalctl".into());
+        return Err("the shipper requires a Linux host with journalctl and optional docker".into());
     }
     let host = match env::var("HEARTH_SHIPPER_HOST") {
         Ok(host) => host,
@@ -50,8 +51,13 @@ pub(super) async fn run() -> Result<()> {
     let delivery = Delivery::new(&hub, token.trim())?;
     let mut spool = Spool::open(&dir, u64::from(cap_mib) * MIB)
         .map_err(|err| format!("could not open spool in {}: {err}", dir.display()))?;
+    let journal = journal_enabled();
+    let docker = docker_enabled();
+    if !journal && !docker {
+        return Err("enable journald and/or docker collection with HEARTH_SHIPPER_JOURNALD and HEARTH_SHIPPER_DOCKER".into());
+    }
     eprintln!(
-        "hearthbeat shipper: reading the system journal as {host:?}, spool {} (database cap {cap_mib} MiB)",
+        "hearthbeat shipper: host {host:?}, sources journald={journal} docker={docker}, spool {} (database cap {cap_mib} MiB)",
         dir.display()
     );
 
@@ -92,21 +98,11 @@ pub(super) async fn run() -> Result<()> {
         }
 
         if capture.due() {
-            let result = async {
-                let cursor = spool.cursor()?;
-                let window = journal::read(&host, cursor.as_deref()).await?;
-                let has_entries = !window.entries.is_empty();
-                spool.admit(&window.entries).map_err(|err| {
-                    format!("spool admission failed (capacity or disk error); source checkpoint not advanced: {err}")
-                })?;
-                if has_entries && pending.is_none() && !held {
+            match capture_sources(&host, &mut spool, journal, docker).await {
+                Ok(active) if active && pending.is_none() && !held => {
                     upload.reset(Duration::ZERO);
+                    capture.reset(Duration::ZERO);
                 }
-                window.issue?;
-                Ok::<_, Error>(has_entries)
-            }
-            .await;
-            match result {
                 Ok(true) => capture.reset(Duration::ZERO),
                 Ok(false) => capture.reset(IDLE),
                 Err(err) => capture.defer("capture", &err.to_string()),
@@ -119,6 +115,85 @@ pub(super) async fn run() -> Result<()> {
         };
         tokio::time::sleep_until(next).await;
     }
+}
+
+fn journal_enabled() -> bool {
+    env::var("HEARTH_SHIPPER_JOURNALD")
+        .map(|value| {
+            let value = value.trim().to_ascii_lowercase();
+            value != "0" && value != "false" && !value.is_empty()
+        })
+        .unwrap_or(true)
+}
+
+fn docker_enabled() -> bool {
+    env::var("HEARTH_SHIPPER_DOCKER")
+        .map(|value| {
+            let value = value.trim().to_ascii_lowercase();
+            value != "0" && value != "false" && !value.is_empty()
+        })
+        .unwrap_or(true)
+}
+
+async fn capture_sources(
+    host: &str,
+    spool: &mut Spool,
+    journal: bool,
+    docker_on: bool,
+) -> Result<bool> {
+    let mut active = false;
+    let mut failures = Vec::new();
+    if journal {
+        match capture_journal(host, spool).await {
+            Ok(entries) => active |= entries,
+            Err(err) => failures.push(err.to_string()),
+        }
+    }
+    if docker_on {
+        match capture_docker(host, spool).await {
+            Ok(entries) => active |= entries,
+            Err(err) => failures.push(err.to_string()),
+        }
+    }
+    if failures.is_empty() {
+        Ok(active)
+    } else {
+        Err(failures.join("; ").into())
+    }
+}
+
+async fn capture_journal(host: &str, spool: &mut Spool) -> Result<bool> {
+    let cursor = spool.cursor(spool::JOURNAL_SOURCE)?;
+    let window = journal::read(host, cursor.as_deref()).await?;
+    let active = !window.entries.is_empty();
+    if active {
+        spool
+            .admit(spool::JOURNAL_SOURCE, &window.entries)
+            .map_err(|err| {
+                format!("spool admission failed (capacity or disk error); journald checkpoint not advanced: {err}")
+            })?;
+    }
+    window.issue?;
+    Ok(active)
+}
+
+async fn capture_docker(host: &str, spool: &mut Spool) -> Result<bool> {
+    let names = docker::list_containers().await?;
+    let mut active = false;
+    for name in names {
+        let source = spool::docker_source(&name);
+        let cursor = spool.cursor(&source)?;
+        let window = docker::collect(host, cursor.as_deref(), &name).await?;
+        let has_entries = !window.entries.is_empty();
+        if has_entries {
+            spool.admit(&source, &window.entries).map_err(|err| {
+                format!("spool admission failed (capacity or disk error); docker checkpoint for {name} not advanced: {err}")
+            })?;
+        }
+        window.issue?;
+        active |= has_entries;
+    }
+    Ok(active)
 }
 
 struct Retry {
