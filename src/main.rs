@@ -2,6 +2,7 @@ mod explain;
 mod fingerprint;
 mod mcp;
 mod security;
+mod shipper;
 mod store;
 
 use axum::body::Bytes;
@@ -26,6 +27,7 @@ use tower_http::limit::RequestBodyLimitLayer;
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const MAX_BATCH: usize = 200;
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const EXPLAINS_PER_HOUR: u32 = 30;
 
 #[derive(Clone)]
@@ -76,6 +78,21 @@ struct SessionBody {
 
 #[tokio::main]
 async fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "shipper") {
+        if args.next().is_some() {
+            eprintln!(
+                "usage: hearthbeat shipper (configured through HEARTH_* environment variables)"
+            );
+            std::process::exit(2);
+        }
+        if let Err(err) = shipper::run().await {
+            eprintln!("hearthbeat shipper: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let bind = std::env::var("HEARTH_BIND").unwrap_or_else(|_| "127.0.0.1".into());
     let port: u16 = std::env::var("HEARTH_PORT")
         .ok()
@@ -128,7 +145,7 @@ async fn main() {
         .route("/api/v1/tail", get(tail))
         .route("/api/v1/sample", post(clear_sample).delete(clear_sample))
         .route("/mcp", post(mcp_http))
-        .layer(RequestBodyLimitLayer::new(1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(MAX_REQUEST_BYTES))
         .with_state(state);
 
     let addr = format!("{bind}:{port}");

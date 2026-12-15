@@ -36,7 +36,7 @@ Docker is the source for Linux builds and infra tests. `Dockerfile` produces the
 ## Architecture
 
 ```
-shippers (later) ── JSON ingest / syslog (later)
+journald shipper ── JSON ingest / syslog (later)
         │
         ▼
 hearthbeat (one process, one image)
@@ -83,7 +83,9 @@ Ingest, SQLite, live tail, issues, heuristic explain, optional model, MCP, token
 
 ### 0.2 — shipper
 
-A small program on each machine reads journald and Docker container logs and POSTs batches to `/api/v1/ingest`. It keeps a disk buffer when the hub is unreachable. Defaults: a stable `host` field, the systemd unit or container name as `service`, and a short retention on the hub.
+`hearthbeat shipper` reads the Linux system journal and POSTs batches to `/api/v1/ingest`. It keeps a bounded durable spool and resumes from a journal cursor. The default host is the local hostname and the service is the systemd unit when present. See [shipper setup](shipper.md).
+
+The remainder of 0.2 adds Docker container log collection (container name as `service`) and short hub retention.
 
 ### 0.3 — arrival
 

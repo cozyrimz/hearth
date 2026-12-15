@@ -70,6 +70,8 @@ curl -X POST http://127.0.0.1:9471/api/v1/ingest \
 
 A batch is a JSON array of the same objects. `timestamp` is optional RFC3339. `msg` is accepted as an alias for `message`.
 
+On a Pi or other Linux host, `hearthbeat shipper` collects the system journal and buffers logs on disk when the hub is down. See [shipper setup and delivery semantics](docs/shipper.md).
+
 ## MCP
 
 Hearthbeat speaks streamable HTTP MCP on `/mcp`. Summary first, then a bounded query.

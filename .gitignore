@@ -1,5 +1,6 @@
 /target
 /data
+/shipper-data
 **/*.db
 **/*.db-*
 *.log
